@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# MoonBit ハンズオン用ヘルパー
+#   mb run [native|js|wasm|wasm-gc] [pkg]  : moon run で即実行（既定: native main）
+#   mb exe                                  : native でリリースビルド → 生成バイナリを直接実行
+#   mb all                                  : 全ターゲットで main を実行して出力を比較
+#   mb test [target]                        : moon test（既定: all）
+#   mb web                                  : js / wasm-gc をビルドして web/dist に配置
+#   mb serve                                : web をビルド → .mbt 変更を監視して再ビルド → :8080 で配信
+#   mb wat                                  : wasm(MVP) 出力を WAT に逆アセンブルして覗く
+#   mb artifacts                            : ビルド成果物の一覧
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PROJ="$ROOT/playground"
+WEB="$ROOT/web"
+PORT="${PORT:-8080}"
+
+# ビルド出力先はバージョンで _build/ と target/ が混在するので両方探す
+find_artifact() { # $1=target dir 名, $2=ファイル名パターン
+  find "$PROJ/_build" "$PROJ/target" -type f -path "*/$1/*" -name "$2" \
+    -printf '%T@ %p\n' 2>/dev/null | sort -nr | head -1 | cut -d' ' -f2-
+}
+
+copy_artifact() { # $1=target, $2=ファイル名, $3=出力名
+  local f
+  f="$(find_artifact "$1" "$2")"
+  if [[ -z "$f" ]]; then
+    echo "!! $1 の $2 が見つかりません（mb artifacts で確認）" >&2
+    return 1
+  fi
+  cp "$f" "$WEB/dist/$3"
+  echo "   $3  <-  ${f#"$PROJ"/}"
+}
+
+build_web() {
+  cd "$PROJ"
+  echo ">> moon build --target js / wasm-gc (release)"
+  moon build --target js --release
+  moon build --target wasm-gc --release
+  mkdir -p "$WEB/dist"
+  copy_artifact js       "webapi.js"   "webapi.js"
+  copy_artifact js       "main.js"     "main.js"
+  copy_artifact wasm-gc  "webapi.wasm" "webapi.wasm"
+  copy_artifact wasm-gc  "main.wasm"   "main.wasm"
+  date +%s%N > "$WEB/dist/.stamp"   # ブラウザのライブリロード用
+}
+
+cmd="${1:-help}"; shift || true
+case "$cmd" in
+  run)
+    target="${1:-native}"; pkg="${2:-main}"
+    cd "$PROJ" && moon run "$pkg" --target "$target"
+    ;;
+  exe)
+    cd "$PROJ"
+    moon build --target native --release
+    exe="$(find "$PROJ/_build" "$PROJ/target" -type f -perm -u+x -path '*/native/*' \
+            \( -name 'main.exe' -o -name 'main' \) -printf '%T@ %p\n' 2>/dev/null \
+            | sort -nr | head -1 | cut -d' ' -f2-)"
+    [[ -n "$exe" ]] || { echo "native バイナリが見つかりません" >&2; exit 1; }
+    echo ">> $exe"; file "$exe"; ls -lh "$exe" | awk '{print "   size:", $5}'
+    echo "---- 実行 ----"
+    "$exe"
+    ;;
+  all)
+    for t in native js wasm wasm-gc; do
+      echo "======== $t ========"
+      (cd "$PROJ" && moon run main --target "$t") || echo "!! $t で失敗"
+    done
+    ;;
+  test)
+    cd "$PROJ" && moon test --target "${1:-all}"
+    ;;
+  web)
+    build_web
+    ;;
+  serve)
+    build_web
+    echo ">> .mbt / moon.pkg の変更を監視中"
+    (
+      inotifywait -m -r -q -e close_write,create,delete,move \
+        --include '(\.mbt|moon\.pkg|moon\.mod)$' "$PROJ" |
+      while read -r _; do
+        # 連続イベントをまとめる（簡易デバウンス）
+        while read -r -t 0.3 _; do :; done
+        echo ">> 変更検知 → 再ビルド"
+        build_web || echo "!! ビルド失敗（エラーを修正すると自動で再試行されます）"
+      done
+    ) &
+    watcher=$!
+    trap 'kill $watcher 2>/dev/null || true' EXIT
+    node "$ROOT/scripts/serve.mjs" "$WEB" "$PORT"
+    ;;
+  wat)
+    cd "$PROJ" && moon build --target wasm --release
+    f="$(find_artifact wasm 'main.wasm')"
+    echo ">> $f"
+    wasm2wat --enable-all "$f" | less
+    ;;
+  artifacts)
+    find "$PROJ/_build" "$PROJ/target" -type f \
+      \( -name '*.js' -o -name '*.wasm' -o -name '*.exe' -o -name '*.c' -o -perm -u+x \) \
+      2>/dev/null | sed "s|$PROJ/||" | sort
+    ;;
+  *)
+    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+    ;;
+esac

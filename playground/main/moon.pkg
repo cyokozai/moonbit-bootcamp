@@ -1,0 +1,6 @@
+// 実行可能パッケージ（Go の package main に相当）
+import {
+  "handson/playground/lang",
+}
+
+pkgtype(kind: "executable")

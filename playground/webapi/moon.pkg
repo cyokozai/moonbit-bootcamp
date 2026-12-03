@@ -1,0 +1,12 @@
+// ブラウザから呼ぶ関数を JS / wasm-gc の両方でエクスポートする
+options(
+  link: {
+    "js": {
+      "exports": [ "fib", "gcd", "count_primes" ],
+      "format": "esm",
+    },
+    "wasm-gc": {
+      "exports": [ "fib", "gcd", "count_primes" ],
+    },
+  },
+)

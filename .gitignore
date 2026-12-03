@@ -1,5 +1,4 @@
-# Mac finder metadata
-.DS_Store*
-*.DS_Store
-
-.env
+_build/
+target/
+.mooncakes/
+web/dist/
