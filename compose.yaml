@@ -1,0 +1,39 @@
+# devcontainer からも、素の docker compose からも同じ定義を使う
+#   devcontainer : VS Code の "Reopen in Container"
+#   compose      : docker compose up -d && docker compose exec moonbit bash
+#   GUIブラウザ  : docker compose --profile gui up -d  → http://localhost:3000
+name: moonbit-handson
+
+services:
+  moonbit:
+    build:
+      context: .devcontainer
+      dockerfile: Dockerfile
+    image: moonbit-handson:latest
+    # Apple Silicon でも x86_64 ツールチェーンを Rosetta/QEMU 経由で動かす
+    platform: linux/amd64
+    working_dir: /workspace
+    volumes:
+      - .:/workspace:cached
+    command: sleep infinity
+    ports:
+      # 結果確認用の Web サーバ（ホストの localhost のみに公開）
+      - "127.0.0.1:8080:8080"
+    environment:
+      - PORT=8080
+
+  # コンテナ内の軽量ブラウザ（Firefox を KasmVNC 経由でホストのブラウザに表示）
+  # 中から http://moonbit:8080 を開く。普段は不要なので profile で分離
+  browser:
+    image: lscr.io/linuxserver/firefox:latest
+    profiles: ["gui"]
+    shm_size: "1gb"
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=Asia/Tokyo
+      - FIREFOX_CLI=http://moonbit:8080
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - moonbit

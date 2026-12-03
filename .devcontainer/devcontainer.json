@@ -1,0 +1,19 @@
+{
+  "name": "MoonBit Hands-on",
+  "dockerComposeFile": ["../compose.yaml"],
+  "service": "moonbit",
+  "runServices": ["moonbit"],
+  "workspaceFolder": "/workspace",
+  "shutdownAction": "stopCompose",
+  "remoteUser": "vscode",
+  "customizations": {
+    "vscode": {
+      "extensions": ["moonbit.moonbit-lang"],
+      "settings": {
+        "terminal.integrated.defaultProfile.linux": "bash"
+      }
+    }
+  },
+  // 8080 は compose 側で 127.0.0.1:8080 に公開済みなので forwardPorts は付けない（二重フォワード回避）
+  "postCreateCommand": "bash scripts/setup.sh"
+}

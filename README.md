@@ -1,90 +1,60 @@
-git-template
-============
+# MoonBit Hands-on (devcontainer / docker compose)
 
-Git template with GitHub Actions workflows
+MoonBit の言語仕様をローカルで触るための環境です。同じソースを **native バイナリ** と **ブラウザ（JS / Wasm-GC）** の両方で実行できます。
 
-概要
-----
+```
+.
+├── .devcontainer/
+│   ├── Dockerfile          # ubuntu 24.04 + 公式インストーラで moon を導入 + Node 22 + clang
+│   └── devcontainer.json   # compose.yaml を参照（定義は 1 か所に集約）
+├── compose.yaml            # moonbit（開発用）/ browser（GUIブラウザ, profile=gui）
+├── playground/             # MoonBit モジュール
+│   ├── moon.mod
+│   ├── main/               # 実行可能パッケージ（println で各機能をデモ）
+│   ├── lang/               # 言語仕様サンプル + テスト（構造体/enum/trait/エラー/ジェネリクス）
+│   └── webapi/             # JS・Wasm-GC 両方にエクスポートする関数
+├── web/index.html          # JS と Wasm-GC の結果・速度・wasm の import/export を並べて表示
+└── scripts/
+    ├── mb                  # ヘルパー CLI
+    ├── serve.mjs           # 依存ゼロの静的サーバ + ライブリロード
+    └── setup.sh            # コンテナ作成後の初期化
+```
 
-このリポジトリは、新しいプロジェクトを始める際のテンプレートとして使用できます。包括的なGitHub Actionsワークフローとプロジェクト設定が含まれています。
+## 起動
 
-含まれている機能
-----------------
+**A. devcontainer**: VS Code で開いて「Reopen in Container」。`setup.sh` が自動で走ります。
 
-### GitHub Actions ワークフロー
+**B. docker compose でアタッチ**
 
-#### 1. CI/CD Pipeline (`sample.yaml`\)
+```bash
+docker compose up -d --build
+docker compose exec moonbit bash
+bash scripts/setup.sh        # 初回のみ
+```
 
--	**リント・フォーマットチェック**: ESLint、Prettierによるコード品質チェック
--	**テスト実行**: 複数のNode.jsバージョンでのテスト実行
--	**セキュリティスキャン**: Trivyによる脆弱性スキャン
--	**Dockerイメージビルド**: GitHub Container Registryへのプッシュ
--	**デプロイメント**: ステージング・本番環境への自動デプロイ
--	**リリース作成**: 自動的なリリースノート生成
+## 使い方
 
-#### 2. 依存関係更新 (`dependency-update.yaml`\)
+| コマンド | 内容 |
+|---|---|
+| `mb run` | `moon run main --target native` |
+| `mb run js` / `mb run wasm-gc` | 別バックエンドで実行（js は Node で実行） |
+| `mb all` | 4 バックエンドすべてで main を実行して出力を比較 |
+| `mb exe` | native をリリースビルドし、**生成バイナリを直接実行**（`file` とサイズも表示） |
+| `mb test` | `moon test --target all` |
+| `mb serve` | js/wasm-gc をビルド → `.mbt` の変更を監視して再ビルド → `:8080` で配信 |
+| `mb wat` | wasm（MVP）出力を WAT に逆アセンブルして読む |
+| `mb artifacts` | ビルド成果物の一覧 |
 
--	週次での依存関係自動更新
--	自動PR作成による更新管理
+### ブラウザで確認する方法（2 通り）
 
-#### 3. コード品質チェック (`code-quality.yaml`\)
+1. **ホストのブラウザ**: `mb serve` 実行後、 http://localhost:8080 を開く  
+   compose が `127.0.0.1:8080` に公開しているので、外部ネットワークには出ません。
+2. **コンテナ内の軽量ブラウザ**（ホスト側にブラウザを使いたくないとき）  
+   `docker compose --profile gui up -d` → http://localhost:3000 にアクセスすると、Firefox の画面が WebGUI（KasmVNC）で表示されます。中で http://moonbit:8080 が開いた状態で起動します。
 
--	SonarQubeによる静的コード解析
--	TypeScript型チェック
--	Lighthouse CI によるパフォーマンステスト
--	Bundle sizeチェック
+## 注意点
 
-### プロジェクト管理
-
-#### イシューテンプレート
-
--	**Bug Report**: バグ報告用のテンプレート
--	**Feature Request**: 新機能提案用のテンプレート
-
-#### PR テンプレート
-
--	標準化されたプルリクエストテンプレート
--	チェックリスト付きレビュープロセス
-
-#### Dependabot設定
-
--	npm、GitHub Actions、Docker依存関係の自動更新
--	日本時間での週次更新スケジュール
-
-使用方法
---------
-
-1.	このテンプレートを使用して新しいリポジトリを作成
-2.	使用目的や言語に合わせて [gitignore.io](https://www.toptal.com/developers/gitignore) から gitignore ファイルを作成
-
-	-	以下のコマンドを実行することで直接 gitignore ファイルを作成できます
-
-		```shell
-		curl https://www.toptal.com/developers/gitignore/api/{{ your language }},visualstudiocode -o ./.gitignore
-		```
-
-3.	プロジェクトの要件に応じてワークフローをカスタマイズ
-
-4.	必要なシークレットを GitHub Settings で設定:
-
-	-	`SONAR_TOKEN`: SonarQubeトークン
-	-	`CC_TEST_REPORTER_ID`: CodeClimate テストレポーターID
-	-	`LHCI_GITHUB_APP_TOKEN`: Lighthouse CI トークン
-
-カスタマイズ
-------------
-
-各ワークフローファイルは、プロジェクトの要件に応じてカスタマイズできます：
-
--	Node.js バージョンの変更
--	テストコマンドの調整
--	デプロイ先の設定
--	通知設定の追加
-
-注意事項
---------
-
--	一部のワークフローは外部サービス（SonarQube、CodeClimate等）の設定が必要です
--	プロジェクトの性質に応じて不要なワークフローは削除してください
--	シークレットの設定を忘れずに行ってください
--	使用したい機能のyamlファイルについて、各自`.deny`を取り除いた上で使用してください
+- **CPU アーキテクチャ**: MoonBit のネイティブツールチェーンは Linux では x86_64 版のみです。そのため `platform: linux/amd64` を固定しています。Apple Silicon では Rosetta（Docker Desktop の「Use Rosetta for x86/amd64 emulation」）を有効にすると速く動きます。
+- **仕様変更が速い**: v0.10 系でマニフェストが `moon.mod.json` / `moon.pkg.json` から DSL 形式（`moon.mod` / `moon.pkg`）に移行し、derive も `#derive(...)` 属性になりました。`moon check` が通らない場合は、`moon fmt` を実行するか、`moon new probe` で現行の雛形と見比べてください。
+- **バージョン固定**: Dockerfile は常に最新版を入れます。ハンズオンの再現性が欲しい場合は、`moonup`（MoonBit 用の rustup 的ツール）で特定バージョンを固定する方法があります。
+- **UID**: devcontainer はホストの UID に自動で合わせます。compose 単体で使う Linux ホストで UID が 1000 以外の場合、bind mount 上のファイル権限がずれることがあります。

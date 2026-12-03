@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>MoonBit Playground (JS / Wasm-GC)</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { max-width: 980px; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+  h1 { font-size: 1.4rem; margin-bottom: .2rem; }
+  .sub { opacity: .7; margin-top: 0; }
+  section { border: 1px solid #8884; border-radius: 8px; padding: 1rem; margin: 1rem 0; }
+  h2 { font-size: 1.05rem; margin: 0 0 .6rem; }
+  .row { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+  input { width: 8rem; padding: .3rem; }
+  button { padding: .35rem .8rem; cursor: pointer; }
+  table { border-collapse: collapse; width: 100%; margin-top: .6rem; }
+  td, th { border-bottom: 1px solid #8883; padding: .3rem .5rem; text-align: left; font-variant-numeric: tabular-nums; }
+  pre { background: #8881; padding: .7rem; border-radius: 6px; overflow: auto; max-height: 22rem; margin: .4rem 0 0; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  .err { color: #d33; }
+  small { opacity: .7; }
+</style>
+</head>
+<body>
+<h1>MoonBit Playground</h1>
+<p class="sub">同じ MoonBit ソースを <b>JS バックエンド</b> と <b>Wasm-GC バックエンド</b> でビルドし、ブラウザで並べて実行します。<small>（.mbt を保存すると自動で再ビルド＆リロード）</small></p>
+
+<section>
+  <h2>1. main パッケージの println 出力</h2>
+  <div class="cols">
+    <div><b>JS</b> <small>(dist/main.js)</small><pre id="out-js"></pre></div>
+    <div><b>Wasm-GC</b> <small>(dist/main.wasm)</small><pre id="out-wasm"></pre></div>
+  </div>
+</section>
+
+<section>
+  <h2>2. エクスポート関数を JS から呼ぶ</h2>
+  <div class="row">
+    <label>fib(<input id="fib-n" type="number" value="30">)</label>
+    <label>gcd(<input id="gcd-a" type="number" value="1071">, <input id="gcd-b" type="number" value="462">)</label>
+    <label>count_primes(<input id="cp-n" type="number" value="5000000">)</label>
+    <button id="run">実行</button>
+  </div>
+  <table>
+    <thead><tr><th>関数</th><th>JS 結果</th><th>JS 時間</th><th>Wasm-GC 結果</th><th>Wasm-GC 時間</th></tr></thead>
+    <tbody id="results"></tbody>
+  </table>
+</section>
+
+<section>
+  <h2>3. Wasm モジュールの中身</h2>
+  <small>MoonBit が生成した .wasm が要求する import / 提供する export の一覧（ABI 観察用）</small>
+  <pre id="wasm-info"></pre>
+</section>
+
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const bust = `?t=${Date.now()}`;
+
+// ---- ライブリロード ----
+new EventSource("/__reload").onmessage = () => location.reload();
+
+// ---- Wasm-GC ローダ ----
+// MoonBit の wasm-gc 出力が何を import するかはバージョンで変わるため、
+// Module.imports() を見て未知の import はスタブで埋める。
+// println は spectest.print_char(i32) 経由で 1 文字ずつ来る。
+const compileOpts = { builtins: ["js-string"], importedStringConstants: "_" };
+
+async function loadWasm(url, onChar) {
+  const bytes = await (await fetch(url + bust)).arrayBuffer();
+  let mod;
+  try { mod = await WebAssembly.compile(bytes, compileOpts); }
+  catch { mod = await WebAssembly.compile(bytes); } // 古いブラウザ向けフォールバック
+  const imports = {};
+  for (const imp of WebAssembly.Module.imports(mod)) {
+    if (imp.module.startsWith("wasm:") || imp.module === "_") continue; // builtins が供給
+    if (imp.kind !== "function") continue;
+    imports[imp.module] ??= {};
+    imports[imp.module][imp.name] =
+      imp.name === "print_char" ? (c) => onChar(String.fromCodePoint(c))
+      : (...a) => console.warn(`[stub] ${imp.module}.${imp.name}`, a);
+  }
+  const inst = await WebAssembly.instantiate(mod, imports, compileOpts).catch(
+    () => WebAssembly.instantiate(mod, imports));
+  return { mod, inst };
+}
+
+function describe(name, mod) {
+  const im = WebAssembly.Module.imports(mod).map(i => `  import ${i.module}.${i.name} (${i.kind})`);
+  const ex = WebAssembly.Module.exports(mod).map(e => `  export ${e.name} (${e.kind})`);
+  return `${name}\n${im.join("\n") || "  (no imports)"}\n${ex.join("\n")}`;
+}
+
+// ---- 1. main の出力 ----
+async function runMainJs() {
+  const out = $("out-js");
+  const orig = console.log;
+  console.log = (...a) => { out.textContent += a.join(" ") + "\n"; orig(...a); };
+  try { await import("./dist/main.js" + bust); }
+  catch (e) { out.innerHTML = `<span class="err">${e}</span>`; }
+  finally { console.log = orig; }
+}
+
+let mainWasm;
+async function runMainWasm() {
+  const out = $("out-wasm");
+  try {
+    const { mod, inst } = await loadWasm("./dist/main.wasm", (ch) => (out.textContent += ch));
+    // start セクションで main が走らない版向けに _start があれば呼ぶ
+    if (typeof inst.exports._start === "function") inst.exports._start();
+    mainWasm = mod;
+  } catch (e) { out.innerHTML = `<span class="err">${e}</span>`; }
+}
+
+// ---- 2. エクスポート関数 ----
+let jsApi, wasmApi, apiMod;
+try { jsApi = await import("./dist/webapi.js" + bust); } catch (e) { console.error(e); }
+try {
+  const r = await loadWasm("./dist/webapi.wasm", () => {});
+  wasmApi = r.inst.exports; apiMod = r.mod;
+} catch (e) { console.error(e); }
+
+function bench(fn, args) {
+  if (!fn) return ["(未ロード)", "-"];
+  const t0 = performance.now();
+  const v = fn(...args);
+  return [String(v), `${(performance.now() - t0).toFixed(2)} ms`];
+}
+
+$("run").onclick = () => {
+  const cases = [
+    ["fib", [+$("fib-n").value]],
+    ["gcd", [+$("gcd-a").value, +$("gcd-b").value]],
+    ["count_primes", [+$("cp-n").value]],
+  ];
+  $("results").innerHTML = cases.map(([name, args]) => {
+    const [jv, jt] = bench(jsApi?.[name], args);
+    const [wv, wt] = bench(wasmApi?.[name], args);
+    return `<tr><td>${name}(${args.join(", ")})</td><td>${jv}</td><td>${jt}</td><td>${wv}</td><td>${wt}</td></tr>`;
+  }).join("");
+};
+
+await runMainJs();
+await runMainWasm();
+$("wasm-info").textContent = [
+  apiMod && describe("dist/webapi.wasm", apiMod),
+  mainWasm && describe("dist/main.wasm", mainWasm),
+].filter(Boolean).join("\n\n") || "（wasm 未ロード: mb web を実行してください）";
+$("run").click();
+</script>
+</body>
+</html>
